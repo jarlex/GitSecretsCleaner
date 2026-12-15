@@ -4,30 +4,38 @@
 
 ## Descripción
 
+Esta sección describe la visión del producto completo. El MVP actual trabaja solo con rutas locales y no publica cambios en GitHub.
+
 Git Secret Cleaner es una aplicación local que permite eliminar información sensible del historial de un repositorio GitHub o GitHub Enterprise. A partir de la URL del repositorio y uno o varios secretos introducidos por el usuario, identifica sus apariciones, reescribe los commits afectados y permite publicar el historial saneado en el repositorio remoto.
 
-El objetivo es eliminar el valor comprometido sin borrar innecesariamente los archivos ni perder sus cambios legítimos. La herramienta funciona sobre una copia aislada y no modifica el repositorio remoto hasta recibir una confirmación explícita.
+El objetivo es eliminar el valor comprometido sin borrar innecesariamente los archivos ni perder sus cambios legítimos. En el MVP actual, la herramienta produce una salida local aislada, conserva intacto el repositorio de origen y no modifica ningún remoto; la publicación se plantea para una etapa posterior.
 
 > **Importante:** eliminar un secreto de Git no lo invalida. Revoca o rota las credenciales comprometidas antes de iniciar la limpieza. Reescribir el historial cambia los hashes de los commits afectados y de sus descendientes, y puede invalidar firmas y afectar a pull requests.
 
 ## Funcionalidades
 
-Las siguientes funcionalidades describen el objetivo del producto; no todas están implementadas todavía.
+### Disponible en el MVP local
 
-- Aceptar repositorios públicos y privados mediante URL HTTPS o SSH, incluyendo GitHub Enterprise.
-- Autenticación mediante SSH, Git Credential Manager o GitHub CLI, reutilizando las credenciales existentes cuando sea posible.
-- Buscar uno o varios secretos por coincidencia literal exacta, sensible a mayúsculas y minúsculas.
-- Analizar todas las ramas y etiquetas accesibles, no solamente la rama principal.
-- Detectar apariciones en versiones históricas de archivos de texto y mensajes de commits y etiquetas anotadas.
-- Mostrar ramas, rutas, hashes y número de coincidencias, sin mostrar los valores secretos.
-- Reemplazar el secreto por `***REMOVED***` o un texto configurable que no contenga el secreto.
-- Eliminar archivos completos del historial como modalidad alternativa, incluyendo las rutas históricas indicadas por el usuario.
-- Generar una simulación y un informe de impacto antes de publicar cambios.
-- Reescribir el historial en una copia local aislada y comprobar el resultado.
-- Publicar las ramas y etiquetas modificadas mediante un force push controlado y autorizado.
-- Generar un informe final en JSON o Markdown, sin incluir secretos ni diffs que los expongan.
+- Leer un repositorio **local** y uno o varios secretos de una línea desde stdin protegido; no acepta `--secret <valor>` ni lee directamente de una terminal.
+- Buscar coincidencias literales, sensibles a mayúsculas/minúsculas, en objetos alcanzables, mensajes de commits y tags y nombres de refs.
+- Informar refs, rutas, IDs de objetos y conteos sin incluir los valores secretos; la asociación con commits se muestra cuando puede determinarse.
+- Marcar hallazgos en metadatos no reescribibles como no soportados e indicar qué acción manual se requiere.
+- Sustituir secretos admitidos por `***REMOVED***` (o por una sustitución de una línea que no contenga el secreto), o quitar rutas históricas seleccionadas.
+- Crear una salida bare nueva y aislada, preservar el repositorio de origen y las refs locales admitidas, volver a escanear y ejecutar `git fsck` antes de finalizar.
+- Rechazar análisis incompletos o historiales con casos no soportados; no publica cambios remotos.
 
-## Flujo de trabajo
+El reporte actual es JSON. Para detalles y ejemplos, consulte la [guía de uso](#guía-rápida-de-uso).
+
+### Planificado, todavía no implementado
+
+- Aceptar URLs HTTPS/SSH de GitHub o GitHub Enterprise y administrar autenticación remota.
+- Clonar y analizar repositorios remotos y detectar cambios concurrentes en el servidor.
+- Publicar cambios con confirmación explícita, proteger refs remotas y verificar la publicación.
+- Generar informes Markdown, simulaciones de impacto antes de la reescritura y otros formatos.
+
+## Flujo de trabajo objetivo (futuras versiones)
+
+El flujo siguiente incluye clonación remota y publicación; todavía no está implementado en el MVP local.
 
 ```mermaid
 flowchart TD
@@ -47,7 +55,7 @@ flowchart TD
     L --> M[Verificar remoto y generar informe]
 ```
 
-### 1. Análisis
+### 1. Análisis remoto (futura etapa)
 
 - Validar la URL, el servidor autorizado, la conectividad y la disponibilidad de las dependencias.
 - Crear un clon espejo nuevo en un directorio temporal con permisos restrictivos.
@@ -56,39 +64,27 @@ flowchart TD
 - Buscar coincidencias en contenido textual y mensajes. Identificar las referencias y commits relacionados con cada hallazgo.
 - Señalar coincidencias en binarios, rutas, metadatos u otros objetos que el motor no pueda sanear. Informar de referencias inaccesibles y análisis incompletos.
 
-### 2. Limpieza local
+### 2. Limpieza local (implementada en el MVP)
 
-Utilizar `git-filter-repo` como motor de reescritura, en lugar de implementar desde cero la manipulación de objetos Git.
+La implementación actual utiliza las primitivas de `go-git` para crear un repositorio bare nuevo y reescribir en él los objetos y refs locales. **No utiliza `git-filter-repo` ni requiere Python.** La ruta de salida no debe existir y tiene que quedar fuera del repositorio de origen.
 
-Para secretos de una sola línea representables de forma inequívoca en el formato de reglas, generar un archivo temporal de sustituciones y utilizar:
+- Para sustituir, aplicar coincidencia literal y sensible a mayúsculas/minúsculas sobre blobs de texto y mensajes compatibles. El texto de sustitución no puede contener el secreto original.
+- Para eliminar un archivo, quitar las rutas históricas indicadas por el usuario de cada árbol afectado.
+- Recalcular los hashes de los objetos y actualizar las refs del repositorio de salida, conservando la topología de commits admitida.
+- Las firmas de commits y tags que cambian dejan de ser válidas; el resultado informa cuántas se invalidaron.
+- Si una ref, ruta, objeto o tipo de historial no se puede sanear de forma segura, cancelar sin crear la salida final.
 
-```bash
-# Ejemplo interno; el archivo se genera de manera segura, no manualmente.
-git filter-repo --sensitive-data-removal \
-  --replace-text /ruta/privada/reglas.txt \
-  --replace-message /ruta/privada/reglas.txt
-```
+La herramienta no toca el repositorio de origen, los cambios sin commit no pasan a la salida y no publica ni actualiza ningún remoto. Para evitar exponer valores, no interpolar secretos en código, argumentos de procesos ni comandos de shell.
 
-Para eliminar un archivo completo:
+### 3. Verificación local (implementada en el MVP)
 
-```bash
-git filter-repo --sensitive-data-removal \
-  --invert-paths --path config/credentials.json
-```
-
-El motor debe tratar los secretos como datos literales, nunca como expresiones ejecutables. Para valores multilínea o incompatibles con la sintaxis de reglas, usar callbacks fijos y probados que reciban los datos por un canal privado, o rechazar el caso explícitamente en el MVP. No interpolar secretos en código, argumentos o comandos de shell.
-
-No utilizar `--force` para saltarse la comprobación de clon nuevo. Registrar el mapa de commits antiguos a nuevos cuando esté disponible. La conservación de la topología, autoría y fechas se buscará en la medida en que lo permita la reescritura; los commits vacíos redundantes pueden desaparecer.
-
-### 3. Verificación
-
-- Repetir el análisis sobre el historial resultante, incluidas todas las ramas y etiquetas que se publicarán.
+- Repetir el análisis sobre todas las refs del repositorio local de salida.
 - Comprobar la integridad del repositorio mediante `git fsck --full`.
 - Comparar las referencias y los cambios de contenido esperados, detectar eliminaciones inesperadas y revisar los casos no soportados.
 - Identificar las firmas de commits y etiquetas que puedan perderse.
-- Impedir la publicación ante coincidencias residuales, errores o comprobaciones incompletas dentro del alcance declarado.
+- No crear la salida final ante coincidencias residuales, errores o comprobaciones incompletas dentro del alcance declarado.
 
-### 4. Publicación
+### 4. Publicación remota (fuera del MVP local)
 
 La publicación es opcional y requiere una segunda confirmación explícita que indique repositorio, ramas y etiquetas afectadas.
 
@@ -96,10 +92,9 @@ La publicación es opcional y requiere una segunda confirmación explícita que 
 - Volver a consultar todas las referencias relevantes. Si el remoto ha cambiado desde el análisis, abortar y solicitar un nuevo análisis.
 - Usar refspecs explícitos y condiciones `--force-with-lease=<ref>:<hash-original>` por referencia. Preferir un push atómico (`--atomic`) y abortar si no es posible garantizar la modalidad aprobada.
 - No usar un `push --mirror` indiscriminado ni eliminar referencias no aprobadas.
-- Restaurar la configuración del remoto de forma segura si `git-filter-repo` la ha eliminado.
 - Verificar las referencias publicadas mediante una descarga nueva e independiente, informando de cualquier error o estado parcial.
 
-## Interfaz propuesta (CLI)
+## Interfaz de línea de comandos
 
 ### Comando disponible
 
@@ -195,6 +190,8 @@ La CLI actual no publica cambios remotos ni ofrece entrada interactiva oculta; s
 
 Aplicación local escrita en **Go**, con una CLI como interfaz inicial. El núcleo deberá poder reutilizarse posteriormente desde una GUI de escritorio, sin trasladar los secretos a un servicio remoto.
 
+La tabla y el árbol siguientes son el diseño objetivo; el MVP implementado se limita a `cmd/git-secret-cleaner`, `internal/scanner`, `internal/rewriter` e `internal/workspace`.
+
 | Componente | Responsabilidad |
 | --- | --- |
 | CLI | Entrada segura, opciones, confirmaciones y progreso. |
@@ -234,22 +231,27 @@ git-secret-cleaner/
 - Git CLI para el escáner actual y las comprobaciones de integridad del repositorio.
 - `go-git` v5.19.4 como biblioteca base para la reescritura local de árboles, commits, tags y refs; requiere Go 1.26.0 o posterior.
 - Cobra (opcional) para la CLI; `golang.org/x/term` sería necesario para añadir entrada interactiva oculta.
-- GitHub REST API, opcional para consultar información complementaria.
-- Compatibilidad objetivo: Linux, macOS y Windows.
+- GitHub REST API, para una futura etapa de operaciones remotas.
+- Compatibilidad objetivo: Linux, macOS y Windows. La compilación de pruebas para Windows se comprobó; no se ha verificado todavía la ejecución en las tres plataformas.
 
 **Decisión del rewriter:** el usuario eligió `go-git` como base nativa en Go. No es un filtro histórico de alto nivel: la aplicación construye y prueba la transformación de árboles, commits, tags y refs. `git-filter-repo` podría empaquetarse como un script Python para evitar instalar su ejecutable por separado, pero se descarta para esta ruta. El escáner y `git fsck` aún usan Git CLI; la salida local no se publica.
 
 ## Seguridad y privacidad
 
-- Procesamiento local, sin telemetría ni almacenamiento persistente de secretos por defecto.
-- No pasar secretos mediante argumentos de procesos, variables de entorno ni URLs.
-- No incluir secretos en logs, informes, errores, nombres de rutas expuestos o salidas de Git; sanitizar todas las salidas antes de mostrarlas.
-- Ejecutar comandos con argumentos estructurados mediante `exec.CommandContext`, sin shell ni evaluación de código proporcionado por el usuario.
-- Restringir protocolos y hosts Git a los autorizados; no ejecutar hooks, scripts ni código descargado del repositorio.
-- Crear temporales con acceso exclusivo al usuario y eliminarlos en éxito, error y cancelación. Advertir que su eliminación no garantiza borrado físico seguro en SSD o sistemas con snapshots; recomendar almacenamiento cifrado.
-- No crear copias de seguridad persistentes por defecto. Si se solicita una, debe quedar cifrada, con acceso restringido y marcada como contaminada.
-- No guardar credenciales de GitHub en la configuración de la aplicación. Utilizar permisos mínimos.
-- No realizar cambios en repositorios sin autorización del propietario o administrador responsable.
+### Controles del MVP local
+
+- Los secretos se leen desde stdin protegido; la CLI no acepta valores secretos como argumentos ni variables de entorno.
+- Los informes, rutas, refs y errores expuestos por `scan`/`clean` redactan los valores detectados; hay pruebas de regresión para informes, argumentos rechazados y fallos.
+- Los comandos locales se invocan sin shell. El escáner desactiva lazy-fetch para no pedir objetos a un remoto; `clean` no contacta ni modifica remotos.
+- `clean` usa una salida nueva y aislada y mantiene intactos los refs y el árbol de trabajo de origen.
+- Los workspaces temporales se crean con permisos restrictivos y se limpian en éxito, error y cancelación. Su eliminación no garantiza borrado físico seguro en SSD o sistemas con snapshots; se recomienda almacenamiento cifrado.
+- La CLI no guarda credenciales ni envía telemetría.
+
+### Requisitos para futuras funciones remotas
+
+- Restringir protocolos y hosts autorizados; no ejecutar hooks, scripts ni código descargado del repositorio.
+- Solicitar autorización explícita y permisos mínimos antes de leer o escribir en GitHub/GitHub Enterprise.
+- Si se implementan copias de seguridad, cifrarlas, restringir su acceso y marcarlas como contaminadas.
 
 ## Limitaciones
 
@@ -259,18 +261,22 @@ El MVP no elimina automáticamente esos elementos, ni transforma secretos codifi
 
 Tras publicar, coordinar la limpieza o reclonado de las copias de los colaboradores y revisar las pull requests afectadas. Contactar con GitHub Support o con el administrador de GitHub Enterprise para referencias internas o cachés cuando proceda. La eliminación de objetos antiguos en el servidor depende de GitHub y no puede garantizarse mediante un push.
 
-## Pruebas y criterios de aceptación
+## Pruebas y alcance verificado
 
-- [ ] Detectar un secreto añadido y posteriormente eliminado en la rama principal.
-- [ ] Detectar secretos que solo existan en una rama secundaria, una etiqueta o un mensaje de commit.
-- [ ] Sustituir todas las coincidencias admitidas sin alterar contenido ajeno a la operación.
-- [ ] Detectar casos no soportados y no publicar si quedan hallazgos residuales.
-- [ ] No modificar el remoto durante `scan` o `--dry-run`.
-- [ ] Bloquear la publicación si el remoto cambia después de la simulación o si no se recibe confirmación.
-- [ ] Gestionar errores de autenticación, permisos, protección de ramas y cancelaciones.
-- [ ] Verificar que secretos de prueba no aparecen en argumentos, logs ni informes.
-- [ ] Limpiar los temporales y mantener aislados los repositorios originales.
-- [ ] Probar con repositorios de prueba locales y un remoto desechable antes de usar repositorios reales.
+### Cubierto por pruebas del MVP local
+
+- Escaneo de blobs históricos, mensajes de commits/tags, refs secundarios, nombres de rutas, detached `HEAD` y symbolic `HEAD` unborn.
+- Redacción de secretos en informes y errores, y rechazo de argumentos/entrada interactiva que podrían exponer valores.
+- Reemplazo literal y eliminación de rutas históricas, incluida la reescritura de ramas, tags anotados y merges admitidos.
+- Conservación del origen, ausencia del secreto en todos los objetos de salida, escaneo residual, `git fsck`, cancelación y limpieza del workspace.
+- Casos incompletos o no soportados y límites de tamaño con resultado de fallo seguro.
+
+Los comandos ejecutados para la suite son `go test ./... -count=1` y `go vet ./...`. Se comprobó compilación cruzada de los paquetes para Windows; todavía no hay una matriz de ejecución en Linux, macOS y Windows.
+
+### Pendiente para la etapa de publicación remota
+
+- Autenticación, permisos, protección de ramas, conflictos por cambios concurrentes y `force-with-lease`.
+- Verificación de refs en GitHub/GitHub Enterprise y pruebas contra un remoto desechable.
 
 ## Roadmap
 
@@ -282,7 +288,7 @@ Tras publicar, coordinar la limpieza o reclonado de las copias de los colaborado
 ## Referencias
 
 - [GitHub: eliminación de datos confidenciales de un repositorio](https://docs.github.com/es/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository)
-- [git-filter-repo: documentación oficial](https://github.com/newren/git-filter-repo/blob/main/Documentation/git-filter-repo.txt)
+- [git-filter-repo: alternativa evaluada, no utilizada](https://github.com/newren/git-filter-repo/blob/main/Documentation/git-filter-repo.txt)
 - [Git: documentación de git push](https://git-scm.com/docs/git-push)
 - [Gitleaks](https://github.com/gitleaks/gitleaks)
 
