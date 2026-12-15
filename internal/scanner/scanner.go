@@ -32,14 +32,15 @@ type Report struct {
 // Finding identifies a reachable Git object containing one or more requested
 // literal values, without retaining those values.
 type Finding struct {
-	ObjectID    string   `json:"object_id"`
-	ObjectType  string   `json:"object_type"`
-	CommitID    string   `json:"commit_id,omitempty"`
-	Commits     []string `json:"commits,omitempty"`
-	Paths       []string `json:"paths,omitempty"`
-	Refs        []string `json:"refs"`
-	Matches     int      `json:"matches"`
-	Unsupported bool     `json:"unsupported,omitempty"`
+	ObjectID          string   `json:"object_id"`
+	ObjectType        string   `json:"object_type"`
+	CommitID          string   `json:"commit_id,omitempty"`
+	Commits           []string `json:"commits,omitempty"`
+	Paths             []string `json:"paths,omitempty"`
+	Refs              []string `json:"refs"`
+	Matches           int      `json:"matches"`
+	Unsupported       bool     `json:"unsupported,omitempty"`
+	UnsupportedReason string   `json:"unsupported_reason,omitempty"`
 }
 
 type objectInfo struct {
@@ -105,6 +106,19 @@ func Scan(ctx context.Context, repoPath string, secrets []string) (Report, error
 	if err != nil {
 		return Report{}, errors.New("could not parse repository refs")
 	}
+	for _, ref := range refs {
+		matches := countMatches([]byte(ref.name), needles)
+		if matches > 0 {
+			report.Findings = append(report.Findings, Finding{
+				ObjectID:          ref.oid,
+				ObjectType:        "ref",
+				Refs:              []string{redact(ref.name, needles)},
+				Matches:           matches,
+				Unsupported:       true,
+				UnsupportedReason: "secret appears in a reference name; rename the reference before rewriting",
+			})
+		}
+	}
 
 	objects := make(map[string]*objectInfo)
 	addObject := func(oid, ref, path string) {
@@ -130,7 +144,7 @@ func Scan(ctx context.Context, repoPath string, secrets []string) (Report, error
 
 	for _, ref := range refs {
 		addObject(ref.oid, ref.name, "")
-		output, err := runGit(ctx, repoPath, "rev-list", "--objects", "-z", ref.name)
+		output, err := runGit(ctx, repoPath, "rev-list", "--objects", "-z", ref.oid)
 		if err != nil {
 			report.Complete = false
 			report.Issues = append(report.Issues, "could not traverse ref "+redact(ref.name, needles))
@@ -179,7 +193,10 @@ func Scan(ctx context.Context, repoPath string, secrets []string) (Report, error
 		return report, err
 	}
 	populateBlobLocations(objects, needles, &index, &report)
-	sort.Slice(report.Findings, func(i, j int) bool {
+	sort.SliceStable(report.Findings, func(i, j int) bool {
+		if report.Findings[i].ObjectID == report.Findings[j].ObjectID {
+			return report.Findings[i].ObjectType < report.Findings[j].ObjectType
+		}
 		return report.Findings[i].ObjectID < report.Findings[j].ObjectID
 	})
 	sort.Strings(report.Issues)
@@ -231,7 +248,8 @@ func scanObjects(ctx context.Context, repoPath string, ids []string, objects map
 		return nil
 	}
 	input := strings.NewReader(strings.Join(ids, "\n") + "\n")
-	cmd := exec.CommandContext(ctx, "git", gitInvocationArgs(repoPath, "cat-file", "--batch")...)
+	cmd := exec.CommandContext(ctx, "git", gitInvocationArgs("cat-file", "--batch")...)
+	cmd.Dir = repoPath
 	cmd.Stdin = input
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -315,6 +333,11 @@ func scanObjects(ctx context.Context, repoPath string, ids []string, objects map
 			Refs:        sortedRedacted(info.refs, needles),
 			Matches:     matches,
 			Unsupported: objectType == "tree" || (objectType == "blob" && bytes.IndexByte(payload, 0) >= 0),
+		}
+		if objectType == "tree" {
+			finding.UnsupportedReason = "secret appears in Git path metadata; rename or remove the path before rewriting"
+		} else if finding.Unsupported {
+			finding.UnsupportedReason = "secret appears in a binary blob; manual remediation is required"
 		}
 		if objectType == "commit" {
 			finding.CommitID = expectedID
@@ -517,7 +540,8 @@ func consumeObjectTerminator(reader *bufio.Reader) error {
 }
 
 func runGit(ctx context.Context, repoPath string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", gitInvocationArgs(repoPath, args...)...)
+	cmd := exec.CommandContext(ctx, "git", gitInvocationArgs(args...)...)
+	cmd.Dir = repoPath
 	var output limitedBuffer
 	cmd.Stdout = &output
 	cmd.Stderr = io.Discard
@@ -529,7 +553,8 @@ func runGit(ctx context.Context, repoPath string, args ...string) ([]byte, error
 }
 
 func runGitOptional(ctx context.Context, repoPath string, args ...string) ([]byte, bool, error) {
-	cmd := exec.CommandContext(ctx, "git", gitInvocationArgs(repoPath, args...)...)
+	cmd := exec.CommandContext(ctx, "git", gitInvocationArgs(args...)...)
+	cmd.Dir = repoPath
 	var output limitedBuffer
 	cmd.Stdout = &output
 	cmd.Stderr = io.Discard
@@ -544,8 +569,8 @@ func runGitOptional(ctx context.Context, repoPath string, args ...string) ([]byt
 	return nil, false, errors.New("git configuration query failed")
 }
 
-func gitInvocationArgs(repoPath string, args ...string) []string {
-	commandArgs := []string{"--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks", "-C", repoPath}
+func gitInvocationArgs(args ...string) []string {
+	commandArgs := []string{"--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks"}
 	return append(commandArgs, args...)
 }
 

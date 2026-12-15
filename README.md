@@ -109,7 +109,7 @@ El escaneo actual acepta una ruta local a un repositorio Git y lee un secreto po
 go run ./cmd/git-secret-cleaner scan --repo /ruta/local/al-repositorio --secret-stdin < /ruta/privada/secretos.txt
 ```
 
-El informe JSON no contiene los valores secretos. El proceso termina con código `0` si no encuentra coincidencias, `1` si encuentra alguna y `2` si ocurre un error o el análisis queda incompleto. Los límites de tamaño y los repositorios shallow o promisor se reportan como incompletos; un análisis incompleto nunca equivale a un resultado limpio.
+El informe JSON no contiene los valores secretos. El proceso termina con código `0` si no encuentra coincidencias, `1` si encuentra alguna y `2` si ocurre un error o el análisis queda incompleto. Los límites de tamaño y los repositorios shallow o promisor se reportan como incompletos; un análisis incompleto nunca equivale a un resultado limpio. Las coincidencias en nombres de referencias se marcan como no soportadas e indican que hay que renombrar la referencia antes de reescribir.
 
 ### Interfaz prevista (aún no implementada)
 
@@ -151,7 +151,7 @@ Aplicación local escrita en **Go**, con una CLI como interfaz inicial. El núcl
 | GitHub client | Consultas de metadatos y restricciones cuando estén disponibles. |
 | Git client | Clonado, lectura de objetos, referencias y publicación. |
 | Scanner | Detección literal y asociación de hallazgos con commits y refs. |
-| Rewriter | Integración con `git-filter-repo`. |
+| Rewriter | Reescritura local de historial con primitivas de `go-git`. |
 | Verifier | Comprobación de contenido, integridad y alcance. |
 | Publisher | Publicación controlada y detección de concurrencia. |
 | Reporter | Informes sanitizados y resultados por referencia. |
@@ -181,13 +181,14 @@ git-secret-cleaner/
 ### Tecnologías y requisitos previstos
 
 - Go y su biblioteca estándar (`os/exec`, `context`, `io`, `encoding/json`).
-- Git y `git-filter-repo` (versión 2.47 o posterior compatible con `--sensitive-data-removal`).
-- Python 3, requerido por `git-filter-repo`.
-- Cobra (opcional) para la CLI; `golang.org/x/term` para lectura de secretos sin eco.
+- Git CLI para el escáner actual y las comprobaciones de integridad del repositorio.
+- `go-git` v5.19.4 como biblioteca base seleccionada para la reescritura nativa; ya está descargada, pero todavía no está integrada.
+- Go 1.26.0 o posterior, requerido por la versión seleccionada de `go-git`.
+- Cobra (opcional) para la CLI; `golang.org/x/term` sería necesario para añadir entrada interactiva oculta.
 - GitHub REST API, opcional para consultar información complementaria.
 - Compatibilidad objetivo: Linux, macOS y Windows.
 
-**Empaquetado del rewriter:** upstream distribuye `git-filter-repo` como un único script Python, por lo que la aplicación podría incluirlo y evitar que el usuario instale el ejecutable `git-filter-repo` por separado. Esto no elimina los requisitos de Git y Python 3; el empaquetado todavía no está implementado. `go-git` es una alternativa de biblioteca nativa en Go, pero ofrece primitivas de bajo nivel, no un flujo equivalente de reescritura histórica, y no reemplaza por sí solo las comprobaciones de integridad requeridas. Por ahora se mantiene `git-filter-repo` para evitar reimplementar esas semánticas críticas.
+**Decisión del rewriter:** el usuario eligió `go-git` como base nativa en Go. No es un filtro histórico de alto nivel: la aplicación tendrá que construir y probar la transformación de árboles, commits, tags y refs y verificar el resultado. `git-filter-repo` sí podría empaquetarse como un script Python para evitar instalar su ejecutable por separado, pero se descarta para esta ruta. El escáner implementado hoy aún usa Git CLI; el módulo `go-git` ya se descargó con autorización, pero su integración sigue pendiente.
 
 ## Seguridad y privacidad
 

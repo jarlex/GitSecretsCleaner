@@ -114,6 +114,9 @@ func TestScanMarksMatchingBinaryBlobUnsupported(t *testing.T) {
 			if !finding.Unsupported {
 				t.Fatal("binary blob finding was not marked unsupported")
 			}
+			if finding.UnsupportedReason == "" {
+				t.Fatal("binary blob finding did not explain required remediation")
+			}
 			return
 		}
 	}
@@ -146,6 +149,45 @@ func TestScanRedactsSecretFromPathsAndRefs(t *testing.T) {
 	if !strings.Contains(string(encoded), "***REDACTED***") {
 		t.Fatal("report did not indicate that sensitive metadata was redacted")
 	}
+}
+
+func TestScanFindsSecretOnlyInLocalRefName(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires local Git integration")
+	}
+	repo := initRepository(t)
+	writeFile(t, repo, "file.txt", "clean content")
+	fixtureGit(t, repo, "add", "file.txt")
+	fixtureGit(t, repo, "commit", "-m", "clean commit")
+	secret := "TOPSECRET-ref-only"
+	fixtureGit(t, repo, "branch", secret)
+
+	report, err := Scan(context.Background(), repo, []string{secret})
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	if strings.Contains(string(encoded), secret) {
+		t.Fatal("report exposed a secret embedded only in a local ref name")
+	}
+	for _, finding := range report.Findings {
+		if finding.ObjectType == "ref" {
+			if !finding.Unsupported {
+				t.Fatal("secret-bearing ref finding was not marked unsupported")
+			}
+			if finding.UnsupportedReason != "secret appears in a reference name; rename the reference before rewriting" {
+				t.Fatalf("unsupported reason = %q, want rename guidance", finding.UnsupportedReason)
+			}
+			if !contains(finding.Refs, "refs/heads/***REDACTED***") {
+				t.Fatalf("ref finding did not report sanitized reference: %v", finding.Refs)
+			}
+			return
+		}
+	}
+	t.Fatal("scan report omitted a secret found only in a local ref name")
 }
 
 func TestScanDoesNotEchoSecretInInvalidRepositoryPathError(t *testing.T) {

@@ -13,13 +13,15 @@ Branch: `feature/local-first-mvp` | Delivery: `ask-on-risk` | Test runner: `go t
 ### S2 — Literal secret scanning
 - Scan Git-reachable history and report exact, case-sensitive literal matches without displaying secret values.
 - Report affected refs, paths, commits, and bounded counts when available; flag unsupported or incomplete coverage instead of claiming a clean result.
+- Check local ref names as well as object contents; matches in ref names must be reported as unsupported rename-required findings, not silently missed.
 - Acceptance: tests cover historical content, ref coverage, and secret-free output.
 - Checks: focused Go tests and `go test ./...`.
 
 ### S3 — Local rewrite and verification
-- Rewrite only a disposable isolated copy, using `git-filter-repo` rather than implementing Git object rewriting from scratch.
+- Offer the user a choice to replace a supplied literal secret with a replacement string or remove a specified file from history.
+- Rewrite all applicable local branches and refs only in a disposable isolated copy, using the selected native Go route based on `go-git`; this requires implementing and validating the history-rewrite semantics rather than relying on a built-in high-level filter operation.
 - Verify the rewritten history has no supported residual matches and that repository integrity checks pass before reporting success.
-- Do not publish. If the required rewrite tool is unavailable or input is unsupported, fail closed with a safe diagnostic.
+- Do not publish in the initial local-only MVP. If required capabilities are unavailable or input is unsupported, fail closed with a safe diagnostic.
 - Acceptance: local integration tests prove successful removal, no residual match, source preservation, and failure handling.
 - Checks: focused Go tests and `go test ./...`.
 
@@ -32,8 +34,9 @@ Branch: `feature/local-first-mvp` | Delivery: `ask-on-risk` | Test runner: `go t
 ## Tasks
 
 - [x] T1 — Establish Go module and safe local workspace boundary; S1, S4; route: inline; Risk: item 2 (private workspace holds secret-bearing intermediate files); evidence: RED `go test ./internal/workspace` failed because `New` was missing; GREEN focused and full `go test ./...` passed; commit: `fbcdfeb`.
-- [x] T2 — Implement literal history scan and sanitized report; S2, S4; route: inline; Risk: item 2 (scans secret-bearing Git objects and prevents value disclosure); evidence: RED `go test ./internal/scanner` failed because `Scan` was missing; GREEN focused, full suite, and `go vet ./...` passed; commit: pending.
-- [ ] T3 — Implement isolated local rewrite and post-rewrite verification; S1, S3; route: inline; status: blocked pending user authorization/decision on obtaining or requiring the rewriter dependency; commit: pending.
+- [x] T2 — Implement literal history scan and sanitized report; S2, S4; route: inline; Risk: item 2 (scans secret-bearing Git objects and prevents value disclosure); evidence: RED `go test ./internal/scanner` failed because `Scan` was missing; GREEN focused, full suite, and `go vet ./...` passed; commit: `c06c0a6`.
+- [x] T2b — Detect secret-bearing ref names and keep them out of Git subprocess arguments; S2, S4; route: inline; Risk: item 2 (secret-bearing ref metadata and process argument exposure); evidence: RED ref-name test failed before implementation; GREEN focused scanner test, full suite, and `go vet ./...` passed; commit: pending.
+- [ ] T3 — Implement isolated rewrite and post-rewrite verification with the selected Go-native route; S1, S3; route: inline; status: in progress; user authorized downloading go-git from the public Go proxy with checksum verification; commit: pending.
 - [ ] T4 — Run full checks, review scope and update the README MVP boundary; S1-S4; route: inline; commit: pending.
 
 ## Log
@@ -49,6 +52,14 @@ Branch: `feature/local-first-mvp` | Delivery: `ask-on-risk` | Test runner: `go t
 - L9 — User follow-up (verbatim): “continua, se podria empaquetar la dependencia git-filter-repo? o habria siempre que instalarla a parte? si es asi buscame una alternativa nativa en go”
 - L10 — Dependency research: upstream `git-filter-repo` is a single-file Python script that can be bundled so users need not separately install its executable; Git and Python runtimes remain required. `go-git` is pure Go but exposes plumbing rather than a drop-in history filter and does not provide `git fsck`; recommendation is to retain the upstream rewriter for safety and consider bundling its script, pending source acquisition and packaging.
 - L11 — T2 implements literal scanning of objects reachable from refs and detached HEAD, secret-free JSON findings, `--secret-stdin`, and explicit incomplete/unsupported reporting. Git traversal disables replacement refs, lazy fetch, and optional locks; shallow and promisor repositories are marked incomplete. Current limits (64 MiB per object, 1 GiB total scanned object content, 128 MiB tree index, 250,000 objects, and 64 MiB per Git command output) fail closed. The CLI currently accepts local repository paths only.
-- L12 — T2 verification: RED `go test ./internal/scanner` failed because `Scan` was missing; GREEN `go test ./internal/scanner -count=1`, `go test ./... -count=1`, and `go vet ./...` passed. Independent verification and targeted rechecks confirmed oversized-object termination, cancellation, incomplete exit behavior, output redaction, shallow/replace/promisor handling; the expected shared `_shared/verify-method.md` remains unavailable.
+- L12 — T2 verification: RED `go test ./internal/scanner` failed because `Scan` was missing; GREEN `go test ./internal/scanner -count=1`, `go test ./... -count=1`, and `go vet ./...` passed. Independent verification and targeted rechecks confirmed oversized-object termination, cancellation, incomplete exit behavior, output redaction, shallow/replace/promisor handling; the expected shared `_shared/verify-method.md` remains unavailable. Commit: `c06c0a6`.
 - L13 — README now distinguishes implemented scan from proposed functionality, documents stdin-only scanning and exit codes, excludes remote publication from the initial local MVP, and records the dependency tradeoff: upstream script bundling is possible but retains Git/Python requirements; go-git is not a drop-in rewriter.
-- L14 — T3 remains blocked until the user decides whether to authorize retrieving the upstream script for bundling, require users to install `git-filter-repo`, or accept a custom native-Go rewrite. No dependency source or Go module has been downloaded.
+- L14 — User selected “Ir con Go-git” from the dependency choices. At that time, T3 targeted a Go-native rewriter but no module source had been downloaded; the later authorization and fetch are recorded in L19-L20.
+- L15 — Native RDD is on by default. Assessment reported `high_risk` and offered a status transition. The subsequent status call returned `invalid_request` because lens-selection flags were appended while the native next transition was collecting untracked-scope selection. No review START or reviewer was launched; do not infer approval or retry from prose. Review proof is missing for commit `c06c0a6`.
+- L16 — User's workflow description (verbatim): “prefiero algo mas manual, quiero decir el programa detecta los secretos, el usuario hace lo que tenga que hacer reescribir o eliminar, el programa hace todo lo necesario en las ramas de github para quitar este secreto del repo y todas sus referencias; el propio programa podria dar la opcion al usuario de reescribir el secreto con otra string o eliminarlo directamente (si es un fichero por ejemplo)” The user later clarified that they meant the local Git branch; remote GitHub mutation remains out of scope.
+- L17 — User clarification (verbatim): “me referia en la rama local de git”. Keep the agreed local-only MVP boundary. The user selected “Ir con Go-git” for a native Go rewrite and wants the operator to choose secret replacement or file-history removal.
+- L18 — Initial cache check found no `go-git` module. It was later fetched only after the explicit authorization recorded in L19.
+- L19 — User explicitly authorized downloading `github.com/go-git/go-git/v5` and its transitive dependencies from `proxy.golang.org`, verifying checksums with `sum.golang.org`, without credentials and without fallback to GitHub.
+- L20 — Retrieved go-git v5.19.4 and transitive modules only through the authorized Go proxy/checksum endpoints. The release requires Go 1.26.0 and upgraded the module's `go` directive from 1.22 to 1.26.0; account for this compatibility tradeoff in the implementation/docs.
+- L21 — T2 follow-up: scanner originally missed values found only in local ref names and passed ref names to Git argv. T2b now scans ref names, reports them redacted with explicit rename-required guidance, traverses by object ID, and runs Git with `Cmd.Dir` instead of `-C <path>`.
+- L22 — T2b verification: RED `TestScanFindsSecretOnlyInLocalRefName` failed before implementation; GREEN focused scanner test, `go test ./... -count=1`, and `go vet ./...` passed. Independent targeted recheck confirmed rename guidance and redaction; shared `_shared/verify-method.md` remains unavailable.
