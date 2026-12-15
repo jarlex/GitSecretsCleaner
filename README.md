@@ -1,6 +1,6 @@
 # Git Secret Cleaner
 
-> Estado: propuesta de desarrollo (MVP). Los comandos de esta documentación describen la interfaz prevista, todavía no implementada.
+> Estado: MVP local en desarrollo. Hoy está implementado `scan` para rutas locales; la reescritura y la verificación posterior siguen pendientes. La publicación remota queda fuera del MVP inicial.
 
 ## Descripción
 
@@ -11,6 +11,8 @@ El objetivo es eliminar el valor comprometido sin borrar innecesariamente los ar
 > **Importante:** eliminar un secreto de Git no lo invalida. Revoca o rota las credenciales comprometidas antes de iniciar la limpieza. Reescribir el historial cambia los hashes de los commits afectados y de sus descendientes, y puede invalidar firmas y afectar a pull requests.
 
 ## Funcionalidades
+
+Las siguientes funcionalidades describen el objetivo del producto; no todas están implementadas todavía.
 
 - Aceptar repositorios públicos y privados mediante URL HTTPS o SSH, incluyendo GitHub Enterprise.
 - Autenticación mediante SSH, Git Credential Manager o GitHub CLI, reutilizando las credenciales existentes cuando sea posible.
@@ -99,6 +101,18 @@ La publicación es opcional y requiere una segunda confirmación explícita que 
 
 ## Interfaz propuesta (CLI)
 
+### Comando disponible
+
+El escaneo actual acepta una ruta local a un repositorio Git y lee un secreto por línea desde stdin protegido. Use un pipe o un archivo privado; la entrada directa desde una terminal se rechaza para evitar mostrar el secreto en pantalla.
+
+```bash
+go run ./cmd/git-secret-cleaner scan --repo /ruta/local/al-repositorio --secret-stdin < /ruta/privada/secretos.txt
+```
+
+El informe JSON no contiene los valores secretos. El proceso termina con código `0` si no encuentra coincidencias, `1` si encuentra alguna y `2` si ocurre un error o el análisis queda incompleto. Los límites de tamaño y los repositorios shallow o promisor se reportan como incompletos; un análisis incompleto nunca equivale a un resultado limpio.
+
+### Interfaz prevista (aún no implementada)
+
 ```bash
 # Analizar un repositorio. Solicita el secreto sin eco.
 git-secret-cleaner scan --repo git@github.com:org/proyecto.git
@@ -125,7 +139,7 @@ git-secret-cleaner clean --repo git@github.com:org/proyecto.git \
 | `--report` | Ruta del informe sanitizado. |
 | `--format` | Formato del informe: `json` o `markdown`. |
 
-Por defecto, `clean` no publica. Las entradas interactivas de secretos no se muestran en pantalla; no se admite `--secret <valor>` para evitar su exposición en el historial del shell o la lista de procesos.
+La CLI actual no implementa `clean`, publicación remota ni entrada interactiva oculta. No se admite `--secret <valor>` para evitar su exposición en el historial del shell o la lista de procesos.
 
 ## Arquitectura propuesta
 
@@ -173,6 +187,8 @@ git-secret-cleaner/
 - GitHub REST API, opcional para consultar información complementaria.
 - Compatibilidad objetivo: Linux, macOS y Windows.
 
+**Empaquetado del rewriter:** upstream distribuye `git-filter-repo` como un único script Python, por lo que la aplicación podría incluirlo y evitar que el usuario instale el ejecutable `git-filter-repo` por separado. Esto no elimina los requisitos de Git y Python 3; el empaquetado todavía no está implementado. `go-git` es una alternativa de biblioteca nativa en Go, pero ofrece primitivas de bajo nivel, no un flujo equivalente de reescritura histórica, y no reemplaza por sí solo las comprobaciones de integridad requeridas. Por ahora se mantiene `git-filter-repo` para evitar reimplementar esas semánticas críticas.
+
 ## Seguridad y privacidad
 
 - Procesamiento local, sin telemetría ni almacenamiento persistente de secretos por defecto.
@@ -208,7 +224,8 @@ Tras publicar, coordinar la limpieza o reclonado de las copias de los colaborado
 
 ## Roadmap
 
-- **MVP:** CLI, coincidencia literal, análisis de ramas y etiquetas, reescritura local, verificación, publicación explícita e informes.
+- **MVP local inicial:** CLI, coincidencia literal, análisis de ramas y etiquetas, reescritura local en copia aislada, verificación e informes. No incluye publicación remota.
+- **Etapa posterior:** publicación explícita y protegida, solo después de completar y verificar el flujo local.
 - **V2:** secretos multilínea, soporte ampliado de binarios y metadatos, integración con Gitleaks para detección automática y tratamiento explícito de variantes codificadas.
 - **V3:** interfaz gráfica de escritorio, selección interactiva de hallazgos, integración con GitHub Secret Scanning y gestión de varios repositorios.
 
