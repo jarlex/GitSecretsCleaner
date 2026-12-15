@@ -119,6 +119,48 @@ go run ./cmd/git-secret-cleaner clean --repo /ruta/local/al-repositorio --output
 
 El informe JSON no contiene los valores secretos. `clean` verifica la salida y el proceso termina con código `0` si la reescritura queda verificada o `2` si ocurre un error, queda un residuo o el análisis está incompleto. Los límites de tamaño y los repositorios shallow o promisor se reportan como incompletos; un análisis incompleto nunca equivale a un resultado limpio. Las coincidencias en nombres de referencias se marcan como no soportadas e indican que hay que renombrar la referencia antes de reescribir. La versión actual solo acepta repositorios SHA-1; no conserva firmas criptográficas de commits/tags que cambian y falla de forma segura ante refs de reemplazo/notas, mergetags, enlaces simbólicos con coincidencias u otros casos no soportados.
 
+### Guía rápida de uso
+
+Ejecute los comandos desde Bash, con `REPO` apuntando a un repositorio local y `OUTPUT` a una ruta nueva fuera de él. `read -s` oculta el secreto y el here-string lo entrega por stdin, no como argumento. No active `set -x`: el trazado del shell puede mostrar expansiones de variables.
+
+1. **Buscar el secreto.** El código `1` significa que se encontraron coincidencias; `0` significa que el escaneo terminó limpio y `2` que no pudo completarse.
+
+   ```bash
+   REPO=/ruta/local/al-repositorio
+   read -r -s -p 'Secreto: ' SECRET
+   printf '\n'
+   go run ./cmd/git-secret-cleaner scan --repo "$REPO" --secret-stdin <<< "$SECRET"
+   scan_status=$?
+   unset SECRET
+   ```
+
+2. **Elegir cómo sanear.** Para sustituir todas las coincidencias admitidas por `***REMOVED***`, cree una salida bare aislada:
+
+   ```bash
+   OUTPUT=/ruta/nueva/repo-limpio.git
+   read -r -s -p 'Secreto: ' SECRET
+   printf '\n'
+   go run ./cmd/git-secret-cleaner clean --repo "$REPO" --output "$OUTPUT" --secret-stdin <<< "$SECRET"
+   clean_status=$?
+   unset SECRET
+   ```
+
+   Para borrar un archivo de todas sus versiones históricas, sustituya el comando anterior por este (no combine `--remove-file` con `--replacement`):
+
+   ```bash
+   read -r -s -p 'Secreto: ' SECRET
+   printf '\n'
+   go run ./cmd/git-secret-cleaner clean --repo "$REPO" --output "$OUTPUT" --secret-stdin --remove-file config/credentials.json <<< "$SECRET"
+   clean_status=$?
+   unset SECRET
+   ```
+
+3. **Comprobar el resultado local.** `clean` solo devuelve éxito tras un escaneo residual y `git fsck`; el repositorio de origen permanece intacto y no se hace ningún `push`.
+
+   ```bash
+   git --git-dir "$OUTPUT" for-each-ref --format='%(refname) %(objectname)'
+   ```
+
 ### Interfaz prevista (aún no implementada)
 
 ```bash

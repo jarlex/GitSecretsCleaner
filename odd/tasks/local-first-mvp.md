@@ -41,7 +41,7 @@ Branch: `feature/local-first-mvp` | Delivery: `ask-on-risk` | Test runner: `go t
 - [x] T2b — Detect secret-bearing ref names and keep them out of Git subprocess arguments; S2, S4; route: inline; Risk: item 2 (secret-bearing ref metadata and process argument exposure); evidence: RED ref-name test failed before implementation; GREEN focused scanner test, full suite, and `go vet ./...` passed; commit: `31c0b91`.
 - [x] T2c — Detect secret-bearing symbolic `HEAD` targets with no refs; S2, S4; route: inline; Risk: item 2 (secret-bearing local ref metadata); evidence: RED `TestScanFindsSecretInUnbornSymbolicHeadTarget` failed before implementation; GREEN focused and full scanner tests plus `go vet ./...` passed; commit: `9ea0910`.
 - [x] T3 — Implement isolated rewrite and post-rewrite verification with the selected Go-native route; S1, S3; route: inline; Risk: item 2 (rewrites secret-bearing Git object graphs); evidence: RED compile failure before `Rewrite`; GREEN `go test ./... -count=1`, `go vet ./...`, Windows compile-only, and `go mod verify` passed; independent T3 review corrections were rechecked; commit: `9ea0910`.
-- [ ] T4 — Run full checks, complete the native review lifecycle, and close the README MVP boundary; S1-S4; route: inline; status: in progress; commit: pending.
+- [ ] T4 — Add the README usage guide, run full checks, complete the native review lifecycle, and close the MVP boundary; S1-S4; route: inline; status: in progress; commit: pending.
 
 ## Log
 
@@ -73,3 +73,4 @@ Branch: `feature/local-first-mvp` | Delivery: `ask-on-risk` | Test runner: `go t
 - L26 — T2c verification: RED `TestScanFindsSecretInUnbornSymbolicHeadTarget` failed before implementation; GREEN focused test, `go test ./... -count=1`, `go vet ./...`, and Windows compile-only checks passed. Independent targeted recheck confirmed the scan reports the target redacted as unsupported/rename-required.
 - L27 — First Windows cross-build command did not leave a verifiable result because zsh rejected a read-only variable name during temporary-directory cleanup; rerunning with a distinct variable completed Windows compile-only checks for all packages successfully, and the scratch directory was removed.
 - L28 — T2c and T3 committed together as `9ea0910` (`feat: add local secret history rewrite`). Native RDD assessment/review for the committed candidate remains to be completed.
+- L29 — User request (verbatim): “incluye una guia con algun ejemplo de usos”. Added a Bash quick-start showing hidden secret entry through stdin, scan exit codes, replacement, file removal, and local output inspection. The guide explicitly warns against shell tracing and confirms that no remote push occurs.
