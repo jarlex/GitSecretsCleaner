@@ -118,6 +118,54 @@ func TestIncompleteScanReportUsesErrorExitCode(t *testing.T) {
 	}
 }
 
+func TestRunCleanRewritesIntoIsolatedOutputWithoutLeakingSecret(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires local Git integration")
+	}
+	source := initTestRepository(t)
+	secret := "TOPSECRET-cli-clean"
+	if err := os.WriteFile(filepath.Join(source, "credentials.txt"), []byte("token="+secret), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	gitFixture(t, source, "add", "credentials.txt")
+	gitFixture(t, source, "commit", "-m", "initial")
+	refsBefore := gitFixture(t, source, "for-each-ref", "--format=%(refname)%09%(objectname)")
+	output := filepath.Join(t.TempDir(), "cleaned.git")
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"clean", "--repo", source, "--output", output, "--secret-stdin"}, strings.NewReader(secret+"\n"), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("clean exit code = %d, stderr = %q", code, stderr.String())
+	}
+	if strings.Contains(stdout.String(), secret) || strings.Contains(stderr.String(), secret) {
+		t.Fatal("clean command output exposed the secret")
+	}
+	if got := gitFixture(t, source, "for-each-ref", "--format=%(refname)%09%(objectname)"); got != refsBefore {
+		t.Fatal("clean command modified the input repository")
+	}
+	report, err := scanner.Scan(context.Background(), output, []string{secret})
+	if err != nil {
+		t.Fatalf("output Scan() error = %v", err)
+	}
+	if !report.Complete || len(report.Findings) != 0 {
+		t.Fatalf("output scan = %+v, want complete and clean", report)
+	}
+}
+
+func TestRunCleanRejectsConflictingRewriteActions(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"clean", "--repo", "source", "--output", "output", "--secret-stdin", "--replacement", "redacted", "--remove-file", "credentials.txt"}, strings.NewReader("secret\n"), &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("clean exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "choose either --replacement or --remove-file") {
+		t.Fatalf("clean diagnostic = %q, want action-conflict explanation", stderr.String())
+	}
+	if strings.Contains(stderr.String(), "secret") {
+		t.Fatal("option error exposed the secret value")
+	}
+}
+
 func initTestRepository(t *testing.T) string {
 	t.Helper()
 	repo := filepath.Join(t.TempDir(), "repo")

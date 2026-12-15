@@ -3,6 +3,7 @@ package scanner
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -190,6 +191,36 @@ func TestScanFindsSecretOnlyInLocalRefName(t *testing.T) {
 	t.Fatal("scan report omitted a secret found only in a local ref name")
 }
 
+func TestScanFindsSecretInUnbornSymbolicHeadTarget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires local Git integration")
+	}
+	repo := initRepository(t)
+	secret := "TOPSECRET-unborn-branch"
+	fixtureGit(t, repo, "symbolic-ref", "HEAD", "refs/heads/"+secret)
+
+	report, err := Scan(context.Background(), repo, []string{secret})
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	if !report.Complete {
+		t.Fatalf("unborn repository scan is incomplete: %+v", report)
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	if strings.Contains(string(encoded), secret) {
+		t.Fatal("report exposed a secret embedded in an unborn HEAD target")
+	}
+	for _, finding := range report.Findings {
+		if finding.ObjectType == "ref" && contains(finding.Refs, "HEAD -> refs/heads/***REDACTED***") {
+			return
+		}
+	}
+	t.Fatal("scan report omitted a secret found only in the unborn HEAD target")
+}
+
 func TestScanDoesNotEchoSecretInInvalidRepositoryPathError(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires local Git integration")
@@ -241,7 +272,7 @@ func TestScanMarksShallowRepositoryIncomplete(t *testing.T) {
 
 	cloneParent := t.TempDir()
 	shallow := filepath.Join(cloneParent, "shallow")
-	fixtureGit(t, cloneParent, "clone", "--depth=1", "file://"+source, shallow)
+	fixtureGit(t, cloneParent, "clone", "--depth=1", localFileURL(source), shallow)
 	report, err := Scan(context.Background(), shallow, []string{"historical secret"})
 	if err != nil {
 		t.Fatalf("Scan() error = %v", err)
@@ -364,4 +395,15 @@ func contains(values []string, value string) bool {
 		}
 	}
 	return false
+}
+
+func localFileURL(filePath string) string {
+	abs, err := filepath.Abs(filePath)
+	if err != nil {
+		return "file://" + filepath.ToSlash(filePath)
+	}
+	if filepath.VolumeName(abs) != "" {
+		abs = "/" + filepath.ToSlash(abs)
+	}
+	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String()
 }

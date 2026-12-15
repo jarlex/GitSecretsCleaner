@@ -1,6 +1,6 @@
 # Git Secret Cleaner
 
-> Estado: MVP local en desarrollo. Hoy está implementado `scan` para rutas locales; la reescritura y la verificación posterior siguen pendientes. La publicación remota queda fuera del MVP inicial.
+> Estado: MVP local en desarrollo. `scan` y `clean` operan sobre repositorios locales; `clean` genera un espejo bare verificado en una ruta nueva y no modifica el original. La publicación remota queda fuera del MVP inicial.
 
 ## Descripción
 
@@ -109,7 +109,15 @@ El escaneo actual acepta una ruta local a un repositorio Git y lee un secreto po
 go run ./cmd/git-secret-cleaner scan --repo /ruta/local/al-repositorio --secret-stdin < /ruta/privada/secretos.txt
 ```
 
-El informe JSON no contiene los valores secretos. El proceso termina con código `0` si no encuentra coincidencias, `1` si encuentra alguna y `2` si ocurre un error o el análisis queda incompleto. Los límites de tamaño y los repositorios shallow o promisor se reportan como incompletos; un análisis incompleto nunca equivale a un resultado limpio. Las coincidencias en nombres de referencias se marcan como no soportadas e indican que hay que renombrar la referencia antes de reescribir.
+Para reescribir un secreto, la CLI crea una salida bare nueva y sustituye las coincidencias por `***REMOVED***` por defecto. `--output` debe ser una ruta nueva fuera del repositorio de origen. El origen no se modifica, no se contacta ningún remoto y los cambios sin commit del árbol de trabajo no se copian. Para eliminar una ruta histórica en lugar de sustituir texto, use `--remove-file`:
+
+```bash
+go run ./cmd/git-secret-cleaner clean --repo /ruta/local/al-repositorio --output /ruta/nueva/repo-limpio.git --secret-stdin < /ruta/privada/secretos.txt
+
+go run ./cmd/git-secret-cleaner clean --repo /ruta/local/al-repositorio --output /ruta/nueva/repo-limpio.git --secret-stdin --remove-file config/credentials.json < /ruta/privada/secretos.txt
+```
+
+El informe JSON no contiene los valores secretos. `clean` verifica la salida y el proceso termina con código `0` si la reescritura queda verificada o `2` si ocurre un error, queda un residuo o el análisis está incompleto. Los límites de tamaño y los repositorios shallow o promisor se reportan como incompletos; un análisis incompleto nunca equivale a un resultado limpio. Las coincidencias en nombres de referencias se marcan como no soportadas e indican que hay que renombrar la referencia antes de reescribir. La versión actual solo acepta repositorios SHA-1; no conserva firmas criptográficas de commits/tags que cambian y falla de forma segura ante refs de reemplazo/notas, mergetags, enlaces simbólicos con coincidencias u otros casos no soportados.
 
 ### Interfaz prevista (aún no implementada)
 
@@ -139,7 +147,7 @@ git-secret-cleaner clean --repo git@github.com:org/proyecto.git \
 | `--report` | Ruta del informe sanitizado. |
 | `--format` | Formato del informe: `json` o `markdown`. |
 
-La CLI actual no implementa `clean`, publicación remota ni entrada interactiva oculta. No se admite `--secret <valor>` para evitar su exposición en el historial del shell o la lista de procesos.
+La CLI actual no publica cambios remotos ni ofrece entrada interactiva oculta; solo acepta rutas locales y stdin protegido. No se admite `--secret <valor>` para evitar su exposición en el historial del shell o la lista de procesos.
 
 ## Arquitectura propuesta
 
@@ -182,13 +190,12 @@ git-secret-cleaner/
 
 - Go y su biblioteca estándar (`os/exec`, `context`, `io`, `encoding/json`).
 - Git CLI para el escáner actual y las comprobaciones de integridad del repositorio.
-- `go-git` v5.19.4 como biblioteca base seleccionada para la reescritura nativa; ya está descargada, pero todavía no está integrada.
-- Go 1.26.0 o posterior, requerido por la versión seleccionada de `go-git`.
+- `go-git` v5.19.4 como biblioteca base para la reescritura local de árboles, commits, tags y refs; requiere Go 1.26.0 o posterior.
 - Cobra (opcional) para la CLI; `golang.org/x/term` sería necesario para añadir entrada interactiva oculta.
 - GitHub REST API, opcional para consultar información complementaria.
 - Compatibilidad objetivo: Linux, macOS y Windows.
 
-**Decisión del rewriter:** el usuario eligió `go-git` como base nativa en Go. No es un filtro histórico de alto nivel: la aplicación tendrá que construir y probar la transformación de árboles, commits, tags y refs y verificar el resultado. `git-filter-repo` sí podría empaquetarse como un script Python para evitar instalar su ejecutable por separado, pero se descarta para esta ruta. El escáner implementado hoy aún usa Git CLI; el módulo `go-git` ya se descargó con autorización, pero su integración sigue pendiente.
+**Decisión del rewriter:** el usuario eligió `go-git` como base nativa en Go. No es un filtro histórico de alto nivel: la aplicación construye y prueba la transformación de árboles, commits, tags y refs. `git-filter-repo` podría empaquetarse como un script Python para evitar instalar su ejecutable por separado, pero se descarta para esta ruta. El escáner y `git fsck` aún usan Git CLI; la salida local no se publica.
 
 ## Seguridad y privacidad
 

@@ -106,6 +106,30 @@ func Scan(ctx context.Context, repoPath string, secrets []string) (Report, error
 	if err != nil {
 		return Report{}, errors.New("could not parse repository refs")
 	}
+	symbolicHead, isSymbolicHead, err := runGitOptional(ctx, repoPath, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		report.Complete = false
+		report.Issues = append(report.Issues, "could not inspect symbolic HEAD")
+	} else if isSymbolicHead {
+		target := strings.TrimSpace(string(symbolicHead))
+		targetIsRef := false
+		for _, ref := range refs {
+			if ref.name == target {
+				targetIsRef = true
+				break
+			}
+		}
+		matches := countMatches([]byte(target), needles)
+		if matches > 0 && !targetIsRef {
+			report.Findings = append(report.Findings, Finding{
+				ObjectType:        "ref",
+				Refs:              []string{"HEAD -> " + redact(target, needles)},
+				Matches:           matches,
+				Unsupported:       true,
+				UnsupportedReason: "secret appears in an unborn symbolic HEAD target; rename the target before rewriting",
+			})
+		}
+	}
 	for _, ref := range refs {
 		matches := countMatches([]byte(ref.name), needles)
 		if matches > 0 {
